@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "951568197540",
+    "project_id": "playarena-96cb2",
+    "storage_bucket": "playarena-96cb2.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:951568197540:android:c61cd31e9b961072904331",
+        "android_client_info": {
+          "package_name": "com.playarena.playarena"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDAHEJbl1RDWfCLJ5ii4vOlqtZbDd5tpFc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
