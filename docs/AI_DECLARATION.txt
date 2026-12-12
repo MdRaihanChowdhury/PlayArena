@@ -1,0 +1,74 @@
+============================================================
+                 AI USAGE DECLARATION
+============================================================
+
+Name: Md. Raihan Chowdhury
+Student ID: 21201796
+Assignment: Final Project
+Date: 12/12/2026
+
+------------------------------------------------------------
+1. AI TOOLS USED (check all that apply)
+------------------------------------------------------------
+[ ] None
+[x] ChatGPT
+[ ] GitHub Copilot
+[ ] Google Gemini
+[ ] Claude
+[ ] Cursor
+[ ] Other: ________________
+
+------------------------------------------------------------
+2. PURPOSE OF AI USE (check all that apply)
+------------------------------------------------------------
+[x] Learning/understanding concepts
+[x] Debugging my code
+[x] Generating code snippets
+[ ] Writing text content
+[x] Design/styling ideas
+[x] Image generation
+[ ] Other: ________________
+
+------------------------------------------------------------
+3. DESCRIPTION OF AI USE
+------------------------------------------------------------
+I used ChatGPT during the development of PlayArena to
+understand Flutter and Firebase concepts, troubleshoot
+errors, and get help with implementing and improving
+different application features.
+
+AI assistance was also used for UI/UX suggestions,
+code improvements, writing project-related content,
+and generating the application icon. I reviewed,
+modified, and tested the implemented features during
+development.
+
+------------------------------------------------------------
+4. AI-ASSISTED SECTIONS
+------------------------------------------------------------
+List specific files/sections where AI helped significantly:
+
+File: lib/features/turf/presentation/screens/add_turf_screen.dart
+Section: Turf image upload and Google Maps location input
+
+File: lib/features/turf/data/services/turf_service.dart
+Section: Turf creation and Firestore data handling
+
+File: lib/features/turf/presentation/screens/explore_screen.dart
+Section: Turf listing, search, and Google Maps integration
+
+Additional assistance was also used for debugging,
+UI improvements, notifications, booking, match management,
+tournaments, and other project features.
+
+------------------------------------------------------------
+5. DECLARATION
+------------------------------------------------------------
+I declare that:
+- This disclosure is complete and accurate
+- I understand all code in my submission
+- I can explain and modify my work if asked
+- I take full responsibility for my submission
+
+Signature: Raihan
+Date: 12/12/2026

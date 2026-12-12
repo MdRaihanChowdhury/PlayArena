@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../turf/data/services/turf_service.dart';
 import '../../../turf/domain/entities/turf.dart';
+import '../../../notifications/data/services/notification_service.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -13,9 +14,11 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   final TurfService _turfService = TurfService();
+  final NotificationService _notificationService = NotificationService();
   final TextEditingController searchController = TextEditingController();
 
   late final Stream<List<Turf>> _turfsStream;
+  late final Stream<int> _unreadCountStream;
 
   int selectedCategory = 0;
 
@@ -31,6 +34,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _turfsStream = _turfService.getApprovedTurfs();
+    _unreadCountStream = _notificationService.watchUnreadCount();
   }
 
   @override
@@ -63,9 +67,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Color _sportColor(Turf turf) {
-    final sport = turf.sports.isNotEmpty
-        ? turf.sports.first.toLowerCase()
-        : '';
+    final sport =
+    turf.sports.isNotEmpty ? turf.sports.first.toLowerCase() : '';
 
     if (sport.contains('football')) return const Color(0xFF176B43);
     if (sport.contains('cricket')) return const Color(0xFF285B87);
@@ -76,9 +79,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   IconData _sportIcon(Turf turf) {
-    final sport = turf.sports.isNotEmpty
-        ? turf.sports.first.toLowerCase()
-        : '';
+    final sport =
+    turf.sports.isNotEmpty ? turf.sports.first.toLowerCase() : '';
 
     if (sport.contains('football')) return Icons.sports_soccer;
     if (sport.contains('cricket')) return Icons.sports_cricket;
@@ -108,12 +110,66 @@ class _HomeScreenState extends State<HomeScreen> {
       width: double.infinity,
       color: _sportColor(turf),
       child: Center(
-        child: Icon(
-          _sportIcon(turf),
-          size: 55,
-          color: Colors.white,
-        ),
+        child: Icon(_sportIcon(turf), size: 55, color: Colors.white),
       ),
+    );
+  }
+
+  Widget _buildNotificationButton() {
+    return StreamBuilder<int>(
+      stream: _unreadCountStream,
+      initialData: 0,
+      builder: (context, snapshot) {
+        final unreadCount = snapshot.data ?? 0;
+
+        return IconButton(
+          tooltip: 'Notifications',
+          onPressed: () => context.push('/notifications'),
+          icon: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              const Icon(
+                Icons.notifications_none_rounded,
+                size: 28,
+                color: Color(0xFF176B43),
+              ),
+              if (unreadCount > 0)
+                Positioned(
+                  right: -8,
+                  top: -7,
+                  child: Container(
+                    constraints: const BoxConstraints(
+                      minWidth: 18,
+                      minHeight: 18,
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.red.shade600,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: const Color(0xFFF7F9F5),
+                        width: 1.5,
+                      ),
+                    ),
+                    child: Center(
+                      child: Text(
+                        unreadCount > 99 ? '99+' : unreadCount.toString(),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 9,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -147,16 +203,15 @@ class _HomeScreenState extends State<HomeScreen> {
                 SizedBox(height: 3),
                 Text(
                   'Book. Play. Compete.',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: Colors.grey,
-                  ),
+                  style: TextStyle(fontSize: 13, color: Colors.grey),
                 ),
               ],
             ),
           ),
+          _buildNotificationButton(),
           IconButton(
             onPressed: () => context.go('/profile'),
+            tooltip: 'My Profile',
             icon: const Icon(
               Icons.person_outline_rounded,
               size: 28,
@@ -183,10 +238,7 @@ class _HomeScreenState extends State<HomeScreen> {
           onChanged: (_) => setState(() {}),
           decoration: InputDecoration(
             hintText: 'Search turfs, locations or sports...',
-            hintStyle: TextStyle(
-              fontSize: 13,
-              color: Colors.grey.shade500,
-            ),
+            hintStyle: TextStyle(fontSize: 13, color: Colors.grey.shade500),
             prefixIcon: const Icon(
               Icons.search_rounded,
               color: Color(0xFF176B43),
@@ -233,9 +285,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 17),
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: selected
-                        ? const Color(0xFF176B43)
-                        : Colors.white,
+                    color: selected ? const Color(0xFF176B43) : Colors.white,
                     borderRadius: BorderRadius.circular(13),
                     border: Border.all(
                       color: selected
@@ -248,9 +298,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: selected
-                          ? Colors.white
-                          : const Color(0xFF536158),
+                      color:
+                      selected ? Colors.white : const Color(0xFF536158),
                     ),
                   ),
                 ),
@@ -296,9 +345,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (turfs.isEmpty) {
       return const Padding(
         padding: EdgeInsets.all(24),
-        child: Center(
-          child: Text('No approved turfs found.'),
-        ),
+        child: Center(child: Text('No approved turfs found.')),
       );
     }
 
@@ -430,11 +477,7 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             const Row(
               children: [
-                Icon(
-                  Icons.groups_rounded,
-                  color: Color(0xFFB7F34A),
-                  size: 28,
-                ),
+                Icon(Icons.groups_rounded, color: Color(0xFFB7F34A), size: 28),
                 SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -450,10 +493,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       Text(
                         'Find players. Build your team.',
-                        style: TextStyle(
-                          color: Colors.white70,
-                          fontSize: 11,
-                        ),
+                        style: TextStyle(color: Colors.white70, fontSize: 11),
                       ),
                     ],
                   ),
@@ -479,7 +519,7 @@ class _HomeScreenState extends State<HomeScreen> {
               height: 42,
               width: double.infinity,
               child: ElevatedButton(
-                onPressed: () {},
+                onPressed: () => context.push('/matches'),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFFB7F34A),
                   foregroundColor: const Color(0xFF173F2D),
@@ -490,10 +530,91 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 child: const Text(
                   'Explore Matches',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 12,
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTournamentCard() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Container(
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: const Color(0xFF263D68),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(
+                  Icons.emoji_events_rounded,
+                  color: Color(0xFFB7F34A),
+                  size: 28,
+                ),
+                SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Tournaments',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      Text(
+                        'Compete. Win. Get recognized.',
+                        style: TextStyle(
+                          color: Colors.white70,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
                   ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            const Text(
+              'Ready to compete?',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 5),
+            const Text(
+              'Join a tournament or organize your own.',
+              style: TextStyle(color: Colors.white70, fontSize: 11),
+            ),
+            const SizedBox(height: 16),
+            SizedBox(
+              height: 42,
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: () => context.push('/tournaments'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFB7F34A),
+                  foregroundColor: const Color(0xFF173F2D),
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                child: const Text(
+                  'Explore Tournaments',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
                 ),
               ),
             ),
@@ -571,6 +692,8 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               _buildSectionHeader('Find Players & Matches', 'Explore'),
               _buildMatchCard(),
+              _buildSectionHeader('Compete with Others', 'Explore'),
+              _buildTournamentCard(),
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 25, 20, 5),
                 child: Center(

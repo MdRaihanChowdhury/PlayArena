@@ -25,9 +25,7 @@ class _TurfApprovalScreenState extends State<TurfApprovalScreen> {
       builder: (dialogContext) {
         return AlertDialog(
           title: Text('$action Turf?'),
-          content: Text(
-            'Are you sure you want to $action this turf listing?',
-          ),
+          content: Text('Are you sure you want to $action this turf listing?'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext, false),
@@ -59,8 +57,7 @@ class _TurfApprovalScreenState extends State<TurfApprovalScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Turf successfully ${status.toUpperCase()}.'),
-          backgroundColor:
-          status == 'approved' ? Colors.green : Colors.red,
+          backgroundColor: status == 'approved' ? Colors.green : Colors.red,
         ),
       );
 
@@ -135,10 +132,7 @@ class _TurfApprovalScreenState extends State<TurfApprovalScreen> {
                 const SizedBox(height: 20),
                 const Text(
                   'Turf Images',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 10),
                 SizedBox(
@@ -226,10 +220,7 @@ class _TurfApprovalScreenState extends State<TurfApprovalScreen> {
         children: [
           Text(
             label,
-            style: const TextStyle(
-              fontWeight: FontWeight.bold,
-              fontSize: 14,
-            ),
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
           ),
           const SizedBox(height: 4),
           Text(

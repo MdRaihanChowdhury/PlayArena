@@ -4,10 +4,7 @@ import 'package:go_router/go_router.dart';
 class PlayerShellScreen extends StatelessWidget {
   final StatefulNavigationShell navigationShell;
 
-  const PlayerShellScreen({
-    super.key,
-    required this.navigationShell,
-  });
+  const PlayerShellScreen({super.key, required this.navigationShell});
 
   void _onDestinationSelected(int index) {
     navigationShell.goBranch(

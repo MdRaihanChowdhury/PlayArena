@@ -10,13 +10,32 @@ class TurfService {
   CollectionReference<Map<String, dynamic>> get _turfCollection =>
       _firestore.collection('turfs');
 
-  // Convert Firestore document into Turf entity.
   Turf _turfFromDocument(QueryDocumentSnapshot<Map<String, dynamic>> doc) {
     return Turf.fromMap(doc.data(), doc.id);
   }
 
-  // Create a new turf listing.
-  // Every newly submitted turf requires admin approval.
+  int _timeToMinutes(String value) {
+    final parts = value.split(':');
+
+    if (parts.length != 2) {
+      throw Exception('Invalid operating time.');
+    }
+
+    final hour = int.tryParse(parts[0]);
+    final minute = int.tryParse(parts[1]);
+
+    if (hour == null ||
+        minute == null ||
+        hour < 0 ||
+        hour > 23 ||
+        minute < 0 ||
+        minute > 59) {
+      throw Exception('Invalid operating time.');
+    }
+
+    return hour * 60 + minute;
+  }
+
   Future<String> createTurf({
     required String name,
     required String address,
@@ -27,6 +46,7 @@ class TurfService {
     required int pricePerHour,
     required String openingTime,
     required String closingTime,
+    required String locationUrl,
     List<String> images = const [],
   }) async {
     final user = _auth.currentUser;
@@ -35,7 +55,9 @@ class TurfService {
       throw Exception('Please login first.');
     }
 
-    if (name.trim().isEmpty || address.trim().isEmpty || city.trim().isEmpty) {
+    if (name.trim().isEmpty ||
+        address.trim().isEmpty ||
+        city.trim().isEmpty) {
       throw Exception('Please provide all required turf details.');
     }
 
@@ -47,12 +69,22 @@ class TurfService {
       throw Exception('Select at least one sport.');
     }
 
-    final userDocument = await _firestore
-        .collection('users')
-        .doc(user.uid)
-        .get();
+    if (images.isEmpty || images.first.trim().isEmpty) {
+      throw Exception('Please upload a turf image.');
+    }
 
-    if (!userDocument.exists || userDocument.data()?['role'] != 'turf_owner') {
+    final opening = _timeToMinutes(openingTime);
+    final closing = _timeToMinutes(closingTime);
+
+    if (closing <= opening) {
+      throw Exception('Closing time must be later than opening time.');
+    }
+
+    final userDocument =
+    await _firestore.collection('users').doc(user.uid).get();
+
+    if (!userDocument.exists ||
+        userDocument.data()?['role'] != 'turf_owner') {
       throw Exception('Only registered turf owners can add turfs.');
     }
 
@@ -65,6 +97,7 @@ class TurfService {
       'sports': sports,
       'amenities': amenities,
       'images': images,
+      'locationUrl': locationUrl.trim(),
       'pricePerHour': pricePerHour,
       'openingTime': openingTime,
       'closingTime': closingTime,
@@ -75,17 +108,13 @@ class TurfService {
     return document.id;
   }
 
-  // Get all approved turfs for players.
   Stream<List<Turf>> getApprovedTurfs() {
     return _turfCollection
         .where('status', isEqualTo: 'approved')
         .snapshots()
-        .map((snapshot) {
-          return snapshot.docs.map(_turfFromDocument).toList();
-        });
+        .map((snapshot) => snapshot.docs.map(_turfFromDocument).toList());
   }
 
-  // Get all turfs submitted by the logged-in owner.
   Stream<List<Turf>> getOwnerTurfs() {
     final user = _auth.currentUser;
 
@@ -96,19 +125,15 @@ class TurfService {
     return _turfCollection
         .where('ownerId', isEqualTo: user.uid)
         .snapshots()
-        .map((snapshot) {
-          return snapshot.docs.map(_turfFromDocument).toList();
-        });
+        .map((snapshot) => snapshot.docs.map(_turfFromDocument).toList());
   }
 
-  // ADMIN: Get all turfs, regardless of status.
   Stream<List<Turf>> getAllTurfs() {
-    return _turfCollection.snapshots().map((snapshot) {
-      return snapshot.docs.map(_turfFromDocument).toList();
-    });
+    return _turfCollection.snapshots().map(
+          (snapshot) => snapshot.docs.map(_turfFromDocument).toList(),
+    );
   }
 
-  // ADMIN: Get a specific turf.
   Future<Turf?> getTurfById(String turfId) async {
     final document = await _turfCollection.doc(turfId).get();
 
@@ -119,7 +144,133 @@ class TurfService {
     return Turf.fromMap(document.data()!, document.id);
   }
 
-  // ADMIN: Approve or reject a pending turf.
+  Future<void> updateTurfSchedule({
+    required String turfId,
+    required String openingTime,
+    required String closingTime,
+    required int slotDurationHours,
+    required List<int> closedDays,
+  }) async {
+    final user = _auth.currentUser;
+
+    if (user == null) {
+      throw Exception('Please login first.');
+    }
+
+    if (![1, 2].contains(slotDurationHours)) {
+      throw Exception('Slot duration must be 1 or 2 hours.');
+    }
+
+    if (closedDays.any((day) => day < 1 || day > 7) ||
+        closedDays.toSet().length != closedDays.length) {
+      throw Exception('Invalid closing days.');
+    }
+
+    final opening = _timeToMinutes(openingTime);
+    final closing = _timeToMinutes(closingTime);
+
+    if (closing <= opening) {
+      throw Exception('Closing time must be later than opening time.');
+    }
+
+    if (closing - opening < slotDurationHours * 60) {
+      throw Exception(
+        'Operating hours are too short for this slot duration.',
+      );
+    }
+
+    final turfRef = _turfCollection.doc(turfId);
+
+    final bookingsSnapshot = await _firestore
+        .collection('bookings')
+        .where('ownerId', isEqualTo: user.uid)
+        .get();
+
+    final today = DateTime.now();
+    final todayKey =
+        '${today.year.toString().padLeft(4, '0')}-'
+        '${today.month.toString().padLeft(2, '0')}-'
+        '${today.day.toString().padLeft(2, '0')}';
+
+    for (final bookingDoc in bookingsSnapshot.docs) {
+      final booking = bookingDoc.data();
+
+      if (booking['turfId'] != turfId ||
+          !['pending', 'confirmed'].contains(booking['status'])) {
+        continue;
+      }
+
+      final dateKey = booking['dateKey'] as String? ?? '';
+
+      if (dateKey.compareTo(todayKey) < 0) {
+        continue;
+      }
+
+      final bookingDate = DateTime.tryParse(dateKey);
+
+      if (bookingDate == null) {
+        throw Exception(
+          'A booking has an invalid date. Please contact support.',
+        );
+      }
+
+      if (closedDays.contains(bookingDate.weekday)) {
+        throw Exception(
+          'Schedule cannot be changed. There is an active booking '
+              'on ${_weekdayName(bookingDate.weekday)}.',
+        );
+      }
+
+      final start = _timeToMinutes(booking['startTime'] as String);
+      final end = _timeToMinutes(booking['endTime'] as String);
+
+      final validDuration = end - start == slotDurationHours * 60;
+      final insideHours = start >= opening && end <= closing;
+      final aligned =
+          (start - opening) % (slotDurationHours * 60) == 0;
+
+      if (!validDuration || !insideHours || !aligned) {
+        throw Exception(
+          'Schedule cannot be changed because it conflicts with an '
+              'existing pending or confirmed booking.',
+        );
+      }
+    }
+
+    await _firestore.runTransaction((transaction) async {
+      final turfSnapshot = await transaction.get(turfRef);
+
+      if (!turfSnapshot.exists) {
+        throw Exception('Turf not found.');
+      }
+
+      if (turfSnapshot.data()?['ownerId'] != user.uid) {
+        throw Exception('You cannot edit another owner\'s turf.');
+      }
+
+      transaction.update(turfRef, {
+        'openingTime': openingTime,
+        'closingTime': closingTime,
+        'slotDurationHours': slotDurationHours,
+        'closedDays': closedDays,
+      });
+    });
+  }
+
+  String _weekdayName(int day) {
+    const names = [
+      'Monday',
+      'Tuesday',
+      'Wednesday',
+      'Thursday',
+      'Friday',
+      'Saturday',
+      'Sunday',
+    ];
+
+    return names[day - 1];
+  }
+
   Future<void> updateTurfStatus({
     required String turfId,
     required String status,
@@ -134,11 +285,8 @@ class TurfService {
       throw Exception('Invalid turf status.');
     }
 
-    // Verify admin role before attempting the update.
-    final userDocument = await _firestore
-        .collection('users')
-        .doc(user.uid)
-        .get();
+    final userDocument =
+    await _firestore.collection('users').doc(user.uid).get();
 
     if (!userDocument.exists || userDocument.data()?['role'] != 'admin') {
       throw Exception('Only administrators can review turfs.');

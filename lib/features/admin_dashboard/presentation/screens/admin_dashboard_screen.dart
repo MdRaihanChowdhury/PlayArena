@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../../turf/data/services/turf_service.dart';
 import '../../../turf/domain/entities/turf.dart';
@@ -9,14 +10,15 @@ class AdminDashboardScreen extends StatefulWidget {
   const AdminDashboardScreen({super.key});
 
   @override
-  State<AdminDashboardScreen> createState() =>
-      _AdminDashboardScreenState();
+  State<AdminDashboardScreen> createState() => _AdminDashboardScreenState();
 }
 
 class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   final TurfService _turfService = TurfService();
+  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
   String _selectedStatus = 'pending';
+  String _selectedOwnerStatus = 'pending';
 
   Future<void> _logout() async {
     final shouldLogout = await showDialog<bool>(
@@ -24,20 +26,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       builder: (dialogContext) {
         return AlertDialog(
           title: const Text('Logout'),
-          content: const Text(
-            'Are you sure you want to logout?',
-          ),
+          content: const Text('Are you sure you want to logout?'),
           actions: [
             TextButton(
-              onPressed: () {
-                Navigator.pop(dialogContext, false);
-              },
+              onPressed: () => Navigator.pop(dialogContext, false),
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: () {
-                Navigator.pop(dialogContext, true);
-              },
+              onPressed: () => Navigator.pop(dialogContext, true),
               child: const Text('Logout'),
             ),
           ],
@@ -52,6 +48,62 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     if (!mounted) return;
 
     context.go('/login');
+  }
+
+  Future<void> _updateOwnerStatus(
+      String userId,
+      String status,
+      String ownerName,
+      ) async {
+    final action = status == 'active' ? 'activate' : 'reject';
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: Text('${_capitalize(action)} Owner?'),
+          content: Text(
+            'Are you sure you want to $action $ownerName\'s account?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(_capitalize(action)),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true) return;
+
+    try {
+      await _firestore.collection('users').doc(userId).update({
+        'accountStatus': status,
+      });
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            status == 'active'
+                ? 'Owner account activated successfully.'
+                : 'Owner account rejected.',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to update owner: $error')),
+      );
+    }
   }
 
   @override
@@ -85,9 +137,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           }
 
           if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(
-              child: CircularProgressIndicator(),
-            );
+            return const Center(child: CircularProgressIndicator());
           }
 
           final turfs = snapshot.data ?? [];
@@ -104,9 +154,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               .where((turf) => turf.status == 'rejected')
               .length;
 
-          final filteredTurfs = turfs
-              .where((turf) => turf.status == _selectedStatus)
-              .toList()
+          final filteredTurfs =
+          turfs.where((turf) => turf.status == _selectedStatus).toList()
             ..sort((a, b) {
               return (b.createdAt ?? DateTime(2000)).compareTo(
                 a.createdAt ?? DateTime(2000),
@@ -162,6 +211,21 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
                 const SizedBox(height: 28),
 
+                // OWNER MANAGEMENT
+                const Text(
+                  'Owner Management',
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 14),
+
+                _buildOwnerManagement(),
+
+                const SizedBox(height: 28),
+
+                // TURF MANAGEMENT
                 const Text(
                   'Turf Management',
                   style: TextStyle(
@@ -201,6 +265,289 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       ),
     );
   }
+
+  // ==============================
+  // OWNER MANAGEMENT
+  // ==============================
+
+  Widget _buildOwnerManagement() {
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _firestore
+          .collection('users')
+          .where('role', isEqualTo: 'turf_owner')
+          .snapshots(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Text('Error loading owners: ${snapshot.error}'),
+          );
+        }
+
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Padding(
+            padding: EdgeInsets.all(20),
+            child: Center(child: CircularProgressIndicator()),
+          );
+        }
+
+        final owners = snapshot.data?.docs ?? [];
+
+        owners.sort((a, b) {
+          final aDate = a.data()['createdAt'] as Timestamp?;
+          final bDate = b.data()['createdAt'] as Timestamp?;
+
+          return (bDate?.millisecondsSinceEpoch ?? 0).compareTo(
+            aDate?.millisecondsSinceEpoch ?? 0,
+          );
+        });
+
+        final pendingOwners = owners
+            .where((doc) => doc.data()['accountStatus'] == 'pending')
+            .length;
+
+        final activeOwners = owners
+            .where((doc) => doc.data()['accountStatus'] == 'active')
+            .length;
+
+        final rejectedOwners = owners
+            .where((doc) => doc.data()['accountStatus'] == 'rejected')
+            .length;
+
+        final filteredOwners = owners.where((doc) {
+          return doc.data()['accountStatus'] == _selectedOwnerStatus;
+        }).toList();
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: _buildOwnerStat(
+                    'Pending',
+                    pendingOwners,
+                    Colors.orange,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _buildOwnerStat(
+                    'Active',
+                    activeOwners,
+                    Colors.green,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _buildOwnerStat(
+                    'Rejected',
+                    rejectedOwners,
+                    Colors.red,
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 14),
+
+            Wrap(
+              spacing: 8,
+              children: [
+                _buildOwnerFilterChip('pending', pendingOwners),
+                _buildOwnerFilterChip('active', activeOwners),
+                _buildOwnerFilterChip('rejected', rejectedOwners),
+              ],
+            ),
+
+            const SizedBox(height: 14),
+
+            if (filteredOwners.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Center(
+                  child: Text(
+                    'No owner accounts found.',
+                    style: TextStyle(color: Colors.grey),
+                  ),
+                ),
+              )
+            else
+              ...filteredOwners.map(_buildOwnerCard),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildOwnerStat(
+      String title,
+      int count,
+      Color color,
+      ) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            count.toString(),
+            style: TextStyle(
+              fontSize: 23,
+              fontWeight: FontWeight.bold,
+              color: color,
+            ),
+          ),
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 12,
+              color: color,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOwnerFilterChip(String status, int count) {
+    return ChoiceChip(
+      label: Text('${_capitalize(status)} ($count)'),
+      selected: _selectedOwnerStatus == status,
+      onSelected: (_) {
+        setState(() {
+          _selectedOwnerStatus = status;
+        });
+      },
+    );
+  }
+
+  Widget _buildOwnerCard(
+      QueryDocumentSnapshot<Map<String, dynamic>> owner,
+      ) {
+    final data = owner.data();
+
+    final name = data['name'] as String? ?? 'Unknown Owner';
+    final email = data['email'] as String? ?? 'No email';
+    final status = data['accountStatus'] as String? ?? 'pending';
+
+    final statusColor = status == 'active'
+        ? Colors.green
+        : status == 'rejected'
+        ? Colors.red
+        : Colors.orange;
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                CircleAvatar(
+                  backgroundColor: Colors.green.withValues(alpha: 0.12),
+                  child: const Icon(
+                    Icons.person,
+                    color: Colors.green,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        email,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: Colors.grey,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    _capitalize(status),
+                    style: TextStyle(
+                      color: statusColor,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
+            if (status == 'pending') ...[
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        _updateOwnerStatus(
+                          owner.id,
+                          'rejected',
+                          name,
+                        );
+                      },
+                      icon: const Icon(Icons.close),
+                      label: const Text('Reject'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.red,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () {
+                        _updateOwnerStatus(
+                          owner.id,
+                          'active',
+                          name,
+                        );
+                      },
+                      icon: const Icon(Icons.check),
+                      label: const Text('Activate'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ==============================
+  // TURF MANAGEMENT
+  // ==============================
 
   Widget _buildStatCard({
     required String title,
@@ -274,9 +621,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         contentPadding: const EdgeInsets.all(14),
         title: Text(
           turf.name,
-          style: const TextStyle(
-            fontWeight: FontWeight.bold,
-          ),
+          style: const TextStyle(fontWeight: FontWeight.bold),
         ),
         subtitle: Padding(
           padding: const EdgeInsets.only(top: 8),

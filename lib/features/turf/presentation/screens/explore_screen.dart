@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../data/services/turf_service.dart';
 import '../../domain/entities/turf.dart';
@@ -16,8 +17,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
 
   late final Stream<List<Turf>> _turfsStream;
 
-  final TextEditingController _searchController =
-  TextEditingController();
+  final TextEditingController _searchController = TextEditingController();
 
   String _selectedSport = 'All';
 
@@ -47,8 +47,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
     return turfs.where((turf) {
       final sportMatches = _selectedSport == 'All' ||
           turf.sports.any(
-                (sport) =>
-            sport.toLowerCase() == _selectedSport.toLowerCase(),
+                (sport) => sport.toLowerCase() == _selectedSport.toLowerCase(),
           );
 
       final searchableText = [
@@ -63,6 +62,63 @@ class _ExploreScreenState extends State<ExploreScreen> {
 
       return sportMatches && searchMatches;
     }).toList();
+  }
+
+  Future<void> _openTurfLocation(Turf turf) async {
+    final location = turf.locationUrl.trim();
+
+    late final Uri mapsUri;
+
+    if (location.isNotEmpty) {
+      final parsedUri = Uri.tryParse(location);
+
+      if (parsedUri != null &&
+          (parsedUri.scheme == 'https' || parsedUri.scheme == 'http') &&
+          parsedUri.host.isNotEmpty) {
+        mapsUri = parsedUri;
+      } else {
+        mapsUri = Uri.https(
+          'www.google.com',
+          '/maps/search/',
+          {
+            'api': '1',
+            'query': location,
+          },
+        );
+      }
+    } else {
+      mapsUri = Uri.https(
+        'www.google.com',
+        '/maps/search/',
+        {
+          'api': '1',
+          'query': '${turf.address}, ${turf.city}',
+        },
+      );
+    }
+
+    try {
+      final opened = await launchUrl(
+        mapsUri,
+        mode: LaunchMode.externalApplication,
+      );
+
+      if (!opened && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not open Google Maps.'),
+          ),
+        );
+      }
+    } catch (_) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not open Google Maps.'),
+        ),
+      );
+    }
   }
 
   Color _sportColor(Turf turf) {
@@ -212,27 +268,43 @@ class _ExploreScreenState extends State<ExploreScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.location_on_outlined,
-                        size: 17,
-                        color: Colors.grey.shade600,
-                      ),
-                      const SizedBox(width: 5),
-                      Expanded(
-                        child: Text(
-                          '${turf.address}, ${turf.city}',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
+
+                  // Tap this location row to open Google Maps.
+                  InkWell(
+                    onTap: () => _openTurfLocation(turf),
+                    borderRadius: BorderRadius.circular(8),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.location_on_outlined,
+                            size: 17,
                             color: Colors.grey.shade600,
                           ),
-                        ),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              '${turf.address}, ${turf.city}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.grey.shade600,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          const Icon(
+                            Icons.open_in_new,
+                            size: 14,
+                            color: Color(0xFF176B43),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
+
                   const SizedBox(height: 13),
                   Row(
                     children: [
@@ -349,8 +421,7 @@ class _ExploreScreenState extends State<ExploreScreen> {
             child: StreamBuilder<List<Turf>>(
               stream: _turfsStream,
               builder: (context, snapshot) {
-                if (snapshot.connectionState ==
-                    ConnectionState.waiting) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Center(
                     child: CircularProgressIndicator(
                       color: Color(0xFF176B43),
