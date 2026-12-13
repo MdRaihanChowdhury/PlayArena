@@ -12,6 +12,7 @@ import '../../features/turf/presentation/screens/add_turf_screen.dart';
 import '../../features/auth/presentation/screens/login_screen.dart';
 import '../../features/auth/presentation/screens/register_screen.dart';
 import '../../features/auth/presentation/screens/profile_screen.dart';
+import '../../features/auth/presentation/screens/privacy_security_screen.dart';
 import '../../features/owner_dashboard/presentation/screens/owner_dashboard_screen.dart';
 import '../../features/owner_dashboard/presentation/screens/manage_time_slots_screen.dart';
 import '../../features/admin_dashboard/presentation/screens/admin_dashboard_screen.dart';
@@ -28,6 +29,7 @@ import '../../features/tournaments/presentation/screens/create_tournament_screen
 import '../../features/tournaments/presentation/screens/tournament_details_screen.dart';
 import '../../features/leaderboard/presentation/screens/leaderboard_screen.dart';
 import '../../features/notifications/presentation/screens/notifications_screen.dart';
+
 
 class AuthRefreshNotifier extends ChangeNotifier {
   AuthRefreshNotifier() {
@@ -122,6 +124,7 @@ class AppRouter {
               path.startsWith('/matches/') ||
               path == '/tournaments' ||
               path == '/tournaments/create' ||
+              path == '/privacy-security' ||
               path.startsWith('/tournaments/');
 
           if (isAuthPage || !isPlayerRoute) return '/';
@@ -183,6 +186,11 @@ class AppRouter {
         parentNavigatorKey: _rootNavigatorKey,
         path: '/notifications',
         builder: (context, state) => const NotificationsScreen(),
+      ),
+      GoRoute(
+        parentNavigatorKey: _rootNavigatorKey,
+        path: '/privacy-security',
+        builder: (context, state) => const PrivacySecurityScreen(),
       ),
 
       GoRoute(

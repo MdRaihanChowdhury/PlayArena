@@ -27,7 +27,7 @@ class _AddTurfScreenState extends State<AddTurfScreen> {
   final _priceController = TextEditingController();
   final _locationUrlController = TextEditingController();
 
-  // Existing Cloudinary configuration from your ProfileScreen.
+  // Existing Cloudinary configuration.
   static const String _cloudName = 'pbfeocij';
   static const String _uploadPreset = 'playarena_profile';
 
@@ -66,6 +66,15 @@ class _AddTurfScreenState extends State<AddTurfScreen> {
     return '$hour:$minute';
   }
 
+  void _showMessage(String message, {bool isError = false}) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: isError ? Colors.red : Colors.green,
+      ),
+    );
+  }
+
   Future<void> _pickImage() async {
     if (_isSaving) return;
 
@@ -86,12 +95,8 @@ class _AddTurfScreenState extends State<AddTurfScreen> {
     } catch (error) {
       if (!mounted) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Could not select image: $error'),
-          backgroundColor: Colors.red,
-        ),
-      );
+      _showMessage('Could not select image. Please try again.',
+          isError: true);
     }
   }
 
@@ -179,28 +184,19 @@ class _AddTurfScreenState extends State<AddTurfScreen> {
     if (!_formKey.currentState!.validate()) return;
 
     if (_selectedImage == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please select a turf image.'),
-        ),
-      );
+      _showMessage('Please select a turf image.', isError: true);
       return;
     }
 
     if (_selectedSports.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please select at least one sport.'),
-        ),
-      );
+      _showMessage('Please select at least one sport.', isError: true);
       return;
     }
 
     if (_formatTime(_openingTime) == _formatTime(_closingTime)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Opening and closing times cannot be the same.'),
-        ),
+      _showMessage(
+        'Opening and closing times cannot be the same.',
+        isError: true,
       );
       return;
     }
@@ -208,23 +204,21 @@ class _AddTurfScreenState extends State<AddTurfScreen> {
     final price = int.tryParse(_priceController.text.trim());
 
     if (price == null || price <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Enter a valid hourly price.'),
-        ),
-      );
+      _showMessage('Enter a valid hourly price.', isError: true);
       return;
     }
 
     setState(() => _isSaving = true);
 
     try {
-      // Upload the selected image first.
-      // If it was already uploaded, reuse its URL.
+      // Check owner approval before uploading the image.
+      await _service.ensureOwnerApproved();
+
+      // Upload the image or reuse an already uploaded image.
       final imageUrl =
           _uploadedImageUrl ?? await _uploadImageToCloudinary();
 
-      // Save turf details and uploaded image URL to Firestore.
+      // Save turf details to Firestore.
       await _service.createTurf(
         name: _nameController.text,
         address: _addressController.text,
@@ -241,25 +235,33 @@ class _AddTurfScreenState extends State<AddTurfScreen> {
 
       if (!mounted) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Turf submitted successfully for approval!'),
-          backgroundColor: Colors.green,
-        ),
-      );
+      _showMessage('Turf submitted successfully for approval!');
 
       context.pop();
     } catch (error) {
       if (!mounted) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            error.toString().replaceFirst('Exception: ', ''),
-          ),
-          backgroundColor: Colors.red,
-        ),
-      );
+      final errorMessage = error.toString();
+
+      if (errorMessage.contains('not approved yet')) {
+        _showMessage(
+          'Your owner account is not approved yet. '
+              'Please wait for admin approval before submitting a turf.',
+          isError: true,
+        );
+      } else if (errorMessage.contains('Only registered turf owners')) {
+        _showMessage(
+          'Only registered turf owners can submit a turf.',
+          isError: true,
+        );
+      } else if (errorMessage.contains('Please login first')) {
+        _showMessage('Please login first.', isError: true);
+      } else {
+        _showMessage(
+          'Unable to submit turf. Please check your connection and try again.',
+          isError: true,
+        );
+      }
     } finally {
       if (mounted) {
         setState(() => _isSaving = false);

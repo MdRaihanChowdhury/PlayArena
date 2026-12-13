@@ -558,7 +558,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   icon: Icons.lock_outline_rounded,
                   title: 'Privacy & Security',
                   subtitle: 'Account security settings',
-                  onTap: () {},
+                  onTap: () => context.push('/privacy-security'),
                 ),
                 const SizedBox(height: 30),
                 SizedBox(

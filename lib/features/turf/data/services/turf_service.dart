@@ -14,6 +14,31 @@ class TurfService {
     return Turf.fromMap(doc.data(), doc.id);
   }
 
+  // Checks whether the current user is an approved turf owner.
+  Future<void> ensureOwnerApproved() async {
+    final user = _auth.currentUser;
+
+    if (user == null) {
+      throw Exception('Please login first.');
+    }
+
+    final userDocument =
+    await _firestore.collection('users').doc(user.uid).get();
+
+    final userData = userDocument.data();
+
+    if (!userDocument.exists || userData?['role'] != 'turf_owner') {
+      throw Exception('Only registered turf owners can add turfs.');
+    }
+
+    if (userData?['accountStatus'] != 'active') {
+      throw Exception(
+        'Your owner account is not approved yet. '
+            'Please wait for admin approval before submitting a turf.',
+      );
+    }
+  }
+
   int _timeToMinutes(String value) {
     final parts = value.split(':');
 
@@ -55,6 +80,9 @@ class TurfService {
       throw Exception('Please login first.');
     }
 
+    // Verify owner approval before creating a turf.
+    await ensureOwnerApproved();
+
     if (name.trim().isEmpty ||
         address.trim().isEmpty ||
         city.trim().isEmpty) {
@@ -78,14 +106,6 @@ class TurfService {
 
     if (closing <= opening) {
       throw Exception('Closing time must be later than opening time.');
-    }
-
-    final userDocument =
-    await _firestore.collection('users').doc(user.uid).get();
-
-    if (!userDocument.exists ||
-        userDocument.data()?['role'] != 'turf_owner') {
-      throw Exception('Only registered turf owners can add turfs.');
     }
 
     final document = await _turfCollection.add({

@@ -10,7 +10,8 @@ class AdminDashboardScreen extends StatefulWidget {
   const AdminDashboardScreen({super.key});
 
   @override
-  State<AdminDashboardScreen> createState() => _AdminDashboardScreenState();
+  State<AdminDashboardScreen> createState() =>
+      _AdminDashboardScreenState();
 }
 
 class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
@@ -19,6 +20,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
   String _selectedStatus = 'pending';
   String _selectedOwnerStatus = 'pending';
+  String _selectedPlayerStatus = 'active';
 
   Future<void> _logout() async {
     final shouldLogout = await showDialog<bool>(
@@ -46,65 +48,163 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     await FirebaseAuth.instance.signOut();
 
     if (!mounted) return;
-
     context.go('/login');
   }
 
-  Future<void> _updateOwnerStatus(
-      String userId,
-      String status,
-      String ownerName,
-      ) async {
-    final action = status == 'active' ? 'activate' : 'reject';
+  // ==============================
+  // CONFIRMATION DIALOG
+  // ==============================
 
-    final confirmed = await showDialog<bool>(
+  Future<bool> _confirmAction({
+    required String title,
+    required String message,
+    required String action,
+    bool destructive = false,
+  }) async {
+    final result = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
-          title: Text('${_capitalize(action)} Owner?'),
-          content: Text(
-            'Are you sure you want to $action $ownerName\'s account?',
-          ),
+          title: Text(title),
+          content: Text(message),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext, false),
               child: const Text('Cancel'),
             ),
             FilledButton(
+              style: destructive
+                  ? FilledButton.styleFrom(
+                backgroundColor: Colors.red,
+                foregroundColor: Colors.white,
+              )
+                  : null,
               onPressed: () => Navigator.pop(dialogContext, true),
-              child: Text(_capitalize(action)),
+              child: Text(action),
             ),
           ],
         );
       },
     );
 
-    if (confirmed != true) return;
+    return result == true;
+  }
+
+  void _showMessage(String message, {bool error = false}) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: error ? Colors.red : null,
+      ),
+    );
+  }
+
+  // ==============================
+  // USER ACCOUNT MANAGEMENT
+  // ==============================
+
+  Future<void> _updateAccountStatus({
+    required String userId,
+    required String name,
+    required String role,
+    required String status,
+  }) async {
+    if (userId == FirebaseAuth.instance.currentUser?.uid) {
+      _showMessage('You cannot change your own admin account.',
+          error: true);
+      return;
+    }
+
+    final isOwner = role == 'turf_owner';
+
+    String action;
+    String message;
+
+    if (status == 'active') {
+      action = isOwner ? 'Activate' : 'Unban';
+      message = 'Are you sure you want to activate $name\'s account?';
+    } else if (status == 'rejected') {
+      action = 'Reject';
+      message = 'Are you sure you want to reject $name\'s account?';
+    } else {
+      action = 'Ban';
+      message = 'Are you sure you want to ban $name\'s account?';
+    }
+
+    final confirmed = await _confirmAction(
+      title: '$action Account?',
+      message: message,
+      action: action,
+      destructive: status != 'active',
+    );
+
+    if (!confirmed) return;
 
     try {
       await _firestore.collection('users').doc(userId).update({
         'accountStatus': status,
       });
 
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            status == 'active'
-                ? 'Owner account activated successfully.'
-                : 'Owner account rejected.',
-          ),
-        ),
-      );
+      if (status == 'active') {
+        _showMessage(
+          isOwner
+              ? 'Owner account activated successfully.'
+              : 'Player account unbanned successfully.',
+        );
+      } else if (status == 'rejected') {
+        _showMessage('Owner account rejected.');
+      } else {
+        _showMessage(
+          '${isOwner ? 'Owner' : 'Player'} account banned successfully.',
+        );
+      }
     } catch (error) {
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to update owner: $error')),
-      );
+      _showMessage('Failed to update account: $error', error: true);
     }
   }
+
+  // ==============================
+  // TURF REMOVAL
+  // ==============================
+
+  Future<void> _removeTurf(Turf turf) async {
+    final confirmed = await _confirmAction(
+      title: 'Remove Turf?',
+      message:
+      'Are you sure you want to remove "${turf.name}"?\n\n'
+          'This turf will no longer be visible to players. '
+          'Existing booking and history records will remain.',
+      action: 'Remove',
+      destructive: true,
+    );
+
+    if (!confirmed) return;
+
+    try {
+      final adminUid = FirebaseAuth.instance.currentUser?.uid;
+
+      if (adminUid == null) {
+        _showMessage('Admin session not found.', error: true);
+        return;
+      }
+
+      await _firestore.collection('turfs').doc(turf.id).update({
+        'status': 'removed',
+        'removedAt': FieldValue.serverTimestamp(),
+        'removedBy': adminUid,
+      });
+
+      _showMessage('Turf removed successfully.');
+    } catch (error) {
+      _showMessage('Failed to remove turf: $error', error: true);
+    }
+  }
+
+  // ==============================
+  // MAIN DASHBOARD
+  // ==============================
 
   @override
   Widget build(BuildContext context) {
@@ -137,25 +237,28 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           }
 
           if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
+            return const Center(
+              child: CircularProgressIndicator(),
+            );
           }
 
           final turfs = snapshot.data ?? [];
 
-          final pendingCount = turfs
-              .where((turf) => turf.status == 'pending')
-              .length;
+          final pendingCount =
+              turfs.where((t) => t.status == 'pending').length;
 
-          final approvedCount = turfs
-              .where((turf) => turf.status == 'approved')
-              .length;
+          final approvedCount =
+              turfs.where((t) => t.status == 'approved').length;
 
-          final rejectedCount = turfs
-              .where((turf) => turf.status == 'rejected')
-              .length;
+          final rejectedCount =
+              turfs.where((t) => t.status == 'rejected').length;
 
-          final filteredTurfs =
-          turfs.where((turf) => turf.status == _selectedStatus).toList()
+          final removedCount =
+              turfs.where((t) => t.status == 'removed').length;
+
+          final filteredTurfs = turfs
+              .where((turf) => turf.status == _selectedStatus)
+              .toList()
             ..sort((a, b) {
               return (b.createdAt ?? DateTime(2000)).compareTo(
                 a.createdAt ?? DateTime(2000),
@@ -211,6 +314,19 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
                 const SizedBox(height: 28),
 
+                // PLAYER MANAGEMENT
+                const Text(
+                  'Player Management',
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                _buildPlayerManagement(),
+
+                const SizedBox(height: 28),
+
                 // OWNER MANAGEMENT
                 const Text(
                   'Owner Management',
@@ -220,7 +336,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   ),
                 ),
                 const SizedBox(height: 14),
-
                 _buildOwnerManagement(),
 
                 const SizedBox(height: 28),
@@ -237,10 +352,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
                 Wrap(
                   spacing: 8,
+                  runSpacing: 8,
                   children: [
                     _buildFilterChip('pending', pendingCount),
                     _buildFilterChip('approved', approvedCount),
                     _buildFilterChip('rejected', rejectedCount),
+                    _buildFilterChip('removed', removedCount),
                   ],
                 ),
 
@@ -262,6 +379,215 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             ),
           );
         },
+      ),
+    );
+  }
+
+  // ==============================
+  // PLAYER MANAGEMENT
+  // ==============================
+
+  Widget _buildPlayerManagement() {
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _firestore
+          .collection('users')
+          .where('role', isEqualTo: 'player')
+          .snapshots(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Text('Error loading players: ${snapshot.error}');
+        }
+
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Padding(
+            padding: EdgeInsets.all(20),
+            child: Center(child: CircularProgressIndicator()),
+          );
+        }
+
+        final players = snapshot.data?.docs ?? [];
+
+        players.sort((a, b) {
+          final aDate = a.data()['createdAt'] as Timestamp?;
+          final bDate = b.data()['createdAt'] as Timestamp?;
+
+          return (bDate?.millisecondsSinceEpoch ?? 0).compareTo(
+            aDate?.millisecondsSinceEpoch ?? 0,
+          );
+        });
+
+        final activeCount = players
+            .where((doc) => doc.data()['accountStatus'] == 'active')
+            .length;
+
+        final bannedCount = players
+            .where((doc) => doc.data()['accountStatus'] == 'banned')
+            .length;
+
+        final filteredPlayers = players.where((doc) {
+          return doc.data()['accountStatus'] == _selectedPlayerStatus;
+        }).toList();
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: _buildOwnerStat(
+                    'Active',
+                    activeCount,
+                    Colors.green,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _buildOwnerStat(
+                    'Banned',
+                    bannedCount,
+                    Colors.red,
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 14),
+
+            Wrap(
+              spacing: 8,
+              children: [
+                _buildPlayerFilterChip('active', activeCount),
+                _buildPlayerFilterChip('banned', bannedCount),
+              ],
+            ),
+
+            const SizedBox(height: 14),
+
+            if (filteredPlayers.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Center(
+                  child: Text(
+                    'No player accounts found.',
+                    style: TextStyle(color: Colors.grey),
+                  ),
+                ),
+              )
+            else
+              ...filteredPlayers.map(_buildPlayerCard),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildPlayerFilterChip(String status, int count) {
+    return ChoiceChip(
+      label: Text('${_capitalize(status)} ($count)'),
+      selected: _selectedPlayerStatus == status,
+      onSelected: (_) {
+        setState(() {
+          _selectedPlayerStatus = status;
+        });
+      },
+    );
+  }
+
+  Widget _buildPlayerCard(
+      QueryDocumentSnapshot<Map<String, dynamic>> player,
+      ) {
+    final data = player.data();
+
+    final name = data['name'] as String? ?? 'Unknown Player';
+    final email = data['email'] as String? ?? 'No email';
+    final status = data['accountStatus'] as String? ?? 'active';
+
+    final isBanned = status == 'banned';
+    final statusColor = isBanned ? Colors.red : Colors.green;
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                CircleAvatar(
+                  backgroundColor:
+                  Colors.green.withValues(alpha: 0.12),
+                  child: const Icon(
+                    Icons.person,
+                    color: Colors.green,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        email,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: Colors.grey,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                _buildStatusBadge(status, statusColor),
+              ],
+            ),
+
+            const SizedBox(height: 12),
+
+            SizedBox(
+              width: double.infinity,
+              child: isBanned
+                  ? OutlinedButton.icon(
+                onPressed: () {
+                  _updateAccountStatus(
+                    userId: player.id,
+                    name: name,
+                    role: 'player',
+                    status: 'active',
+                  );
+                },
+                icon: const Icon(Icons.lock_open),
+                label: const Text('Unban Player'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.green,
+                ),
+              )
+                  : FilledButton.icon(
+                onPressed: () {
+                  _updateAccountStatus(
+                    userId: player.id,
+                    name: name,
+                    role: 'player',
+                    status: 'banned',
+                  );
+                },
+                icon: const Icon(Icons.block),
+                label: const Text('Ban Player'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: Colors.red,
+                  foregroundColor: Colors.white,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -314,6 +640,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             .where((doc) => doc.data()['accountStatus'] == 'rejected')
             .length;
 
+        final bannedOwners = owners
+            .where((doc) => doc.data()['accountStatus'] == 'banned')
+            .length;
+
         final filteredOwners = owners.where((doc) {
           return doc.data()['accountStatus'] == _selectedOwnerStatus;
         }).toList();
@@ -341,8 +671,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: _buildOwnerStat(
-                    'Rejected',
-                    rejectedOwners,
+                    'Banned',
+                    bannedOwners,
                     Colors.red,
                   ),
                 ),
@@ -353,10 +683,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
             Wrap(
               spacing: 8,
+              runSpacing: 8,
               children: [
                 _buildOwnerFilterChip('pending', pendingOwners),
                 _buildOwnerFilterChip('active', activeOwners),
                 _buildOwnerFilterChip('rejected', rejectedOwners),
+                _buildOwnerFilterChip('banned', bannedOwners),
               ],
             ),
 
@@ -438,7 +770,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
     final statusColor = status == 'active'
         ? Colors.green
-        : status == 'rejected'
+        : status == 'banned' || status == 'rejected'
         ? Colors.red
         : Colors.orange;
 
@@ -452,7 +784,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             Row(
               children: [
                 CircleAvatar(
-                  backgroundColor: Colors.green.withValues(alpha: 0.12),
+                  backgroundColor:
+                  Colors.green.withValues(alpha: 0.12),
                   child: const Icon(
                     Icons.person,
                     color: Colors.green,
@@ -481,38 +814,23 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     ],
                   ),
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    _capitalize(status),
-                    style: TextStyle(
-                      color: statusColor,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 12,
-                    ),
-                  ),
-                ),
+                _buildStatusBadge(status, statusColor),
               ],
             ),
 
-            if (status == 'pending') ...[
-              const SizedBox(height: 14),
+            const SizedBox(height: 14),
+
+            if (status == 'pending')
               Row(
                 children: [
                   Expanded(
                     child: OutlinedButton.icon(
                       onPressed: () {
-                        _updateOwnerStatus(
-                          owner.id,
-                          'rejected',
-                          name,
+                        _updateAccountStatus(
+                          userId: owner.id,
+                          name: name,
+                          role: 'turf_owner',
+                          status: 'rejected',
                         );
                       },
                       icon: const Icon(Icons.close),
@@ -526,10 +844,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   Expanded(
                     child: FilledButton.icon(
                       onPressed: () {
-                        _updateOwnerStatus(
-                          owner.id,
-                          'active',
-                          name,
+                        _updateAccountStatus(
+                          userId: owner.id,
+                          name: name,
+                          role: 'turf_owner',
+                          status: 'active',
                         );
                       },
                       icon: const Icon(Icons.check),
@@ -537,9 +856,72 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     ),
                   ),
                 ],
-              ),
-            ],
+              )
+            else if (status == 'active')
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: () {
+                    _updateAccountStatus(
+                      userId: owner.id,
+                      name: name,
+                      role: 'turf_owner',
+                      status: 'banned',
+                    );
+                  },
+                  icon: const Icon(Icons.block),
+                  label: const Text('Ban Owner'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.red,
+                    foregroundColor: Colors.white,
+                  ),
+                ),
+              )
+            else if (status == 'banned')
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      _updateAccountStatus(
+                        userId: owner.id,
+                        name: name,
+                        role: 'turf_owner',
+                        status: 'active',
+                      );
+                    },
+                    icon: const Icon(Icons.lock_open),
+                    label: const Text('Unban Owner'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.green,
+                    ),
+                  ),
+                ),
           ],
+        ),
+      ),
+    );
+  }
+
+  // ==============================
+  // STATUS BADGE
+  // ==============================
+
+  Widget _buildStatusBadge(String status, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: 10,
+        vertical: 5,
+      ),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        _capitalize(status),
+        style: TextStyle(
+          color: color,
+          fontWeight: FontWeight.bold,
+          fontSize: 12,
         ),
       ),
     );
@@ -611,6 +993,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       case 'rejected':
         statusColor = Colors.red;
         break;
+      case 'removed':
+        statusColor = Colors.grey;
+        break;
       default:
         statusColor = Colors.orange;
     }
@@ -639,6 +1024,20 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   fontWeight: FontWeight.bold,
                 ),
               ),
+              if (turf.status == 'approved') ...[
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () => _removeTurf(turf),
+                    icon: const Icon(Icons.delete_outline),
+                    label: const Text('Remove Turf'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.red,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),

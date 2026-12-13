@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:geocoding/geocoding.dart' as geo;
 
 import '../../../turf/data/services/turf_service.dart';
 import '../../../turf/domain/entities/turf.dart';
@@ -20,7 +22,12 @@ class _HomeScreenState extends State<HomeScreen> {
   late final Stream<List<Turf>> _turfsStream;
   late final Stream<int> _unreadCountStream;
 
+  final geo.Geocoding _geocoding = geo.Geocoding();
+
   int selectedCategory = 0;
+
+  String _currentLocation = 'Getting location...';
+  bool _isLoadingLocation = false;
 
   final List<String> categories = [
     'All',
@@ -35,12 +42,155 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _turfsStream = _turfService.getApprovedTurfs();
     _unreadCountStream = _notificationService.watchUnreadCount();
+    _getCurrentLocation();
   }
 
   @override
   void dispose() {
     searchController.dispose();
     super.dispose();
+  }
+
+  Future<void> _getCurrentLocation() async {
+    if (_isLoadingLocation) return;
+
+    setState(() {
+      _isLoadingLocation = true;
+      _currentLocation = 'Getting location...';
+    });
+
+    try {
+      // Check whether device GPS is enabled.
+      final serviceEnabled =
+      await Geolocator.isLocationServiceEnabled();
+
+      if (!serviceEnabled) {
+        if (!mounted) return;
+        setState(() {
+          _currentLocation = 'Turn on GPS';
+        });
+        return;
+      }
+
+      // Check location permission.
+      LocationPermission permission =
+      await Geolocator.checkPermission();
+
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+
+      if (permission == LocationPermission.denied) {
+        if (!mounted) return;
+        setState(() {
+          _currentLocation = 'Location permission denied';
+        });
+        return;
+      }
+
+      if (permission == LocationPermission.deniedForever) {
+        if (!mounted) return;
+        setState(() {
+          _currentLocation = 'Enable location in Settings';
+        });
+        return;
+      }
+
+      // Get current GPS position.
+      debugPrint('PLAYARENA: Requesting GPS location...');
+
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 30),
+        ),
+      );
+
+      debugPrint(
+        'PLAYARENA: GPS SUCCESS - '
+            'Lat: ${position.latitude}, '
+            'Lng: ${position.longitude}',
+      );
+
+      // Show coordinates immediately.
+      if (!mounted) return;
+
+      setState(() {
+        _currentLocation =
+        '${position.latitude.toStringAsFixed(4)}, '
+            '${position.longitude.toStringAsFixed(4)}';
+      });
+
+      // Convert coordinates into a readable address.
+      try {
+        debugPrint('PLAYARENA: Starting reverse geocoding...');
+
+        final placemarks =
+        await _geocoding.placemarkFromCoordinates(
+          position.latitude,
+          position.longitude,
+        );
+
+        debugPrint(
+          'PLAYARENA: GEOCODING SUCCESS - '
+              '${placemarks.length} placemark(s) found',
+        );
+
+        if (placemarks.isNotEmpty) {
+          final place = placemarks.first;
+
+          final List<String?> locationParts = [
+            place.subLocality,
+            place.locality,
+            place.subAdministrativeArea,
+            place.administrativeArea,
+            place.country,
+          ];
+
+          final List<String> formattedLocation =
+          locationParts
+              .whereType<String>()
+              .map((part) => part.trim())
+              .where((part) => part.isNotEmpty)
+              .toSet()
+              .toList();
+
+          if (!mounted) return;
+
+          if (formattedLocation.isNotEmpty) {
+            setState(() {
+              _currentLocation = formattedLocation.join(', ');
+            });
+          }
+        }
+      } catch (e, stackTrace) {
+        debugPrint('PLAYARENA: GEOCODING ERROR - $e');
+        debugPrintStack(stackTrace: stackTrace);
+
+        // Coordinates are already displayed.
+      }
+    } on LocationServiceDisabledException catch (e) {
+      debugPrint('PLAYARENA: GPS DISABLED - $e');
+
+      if (!mounted) return;
+      setState(() {
+        _currentLocation = 'Turn on GPS';
+      });
+    } catch (e, stackTrace) {
+      debugPrint('PLAYARENA: LOCATION ERROR - $e');
+      debugPrintStack(stackTrace: stackTrace);
+
+      if (!mounted) return;
+      setState(() {
+        _currentLocation = 'Location error: $e';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoadingLocation = false;
+        });
+      }
+    }
   }
 
   List<Turf> _filterTurfs(List<Turf> turfs) {
@@ -51,7 +201,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
       final matchesCategory = category == 'All' ||
           turf.sports.any(
-                (sport) => sport.toLowerCase() == category.toLowerCase(),
+                (sport) =>
+            sport.toLowerCase() == category.toLowerCase(),
           );
 
       final searchableText = [
@@ -238,7 +389,10 @@ class _HomeScreenState extends State<HomeScreen> {
           onChanged: (_) => setState(() {}),
           decoration: InputDecoration(
             hintText: 'Search turfs, locations or sports...',
-            hintStyle: TextStyle(fontSize: 13, color: Colors.grey.shade500),
+            hintStyle: TextStyle(
+              fontSize: 13,
+              color: Colors.grey.shade500,
+            ),
             prefixIcon: const Icon(
               Icons.search_rounded,
               color: Color(0xFF176B43),
@@ -246,6 +400,58 @@ class _HomeScreenState extends State<HomeScreen> {
             border: InputBorder.none,
             contentPadding: const EdgeInsets.symmetric(vertical: 17),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLocation() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(22, 10, 20, 18),
+      child: GestureDetector(
+        onTap: _getCurrentLocation,
+        child: Row(
+          children: [
+            const Icon(
+              Icons.location_on_rounded,
+              color: Color(0xFF176B43),
+              size: 18,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              'Your location',
+              style: TextStyle(
+                color: Colors.grey.shade600,
+                fontSize: 12,
+              ),
+            ),
+            const SizedBox(width: 5),
+            Expanded(
+              child: Text(
+                _currentLocation,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF17251D),
+                ),
+              ),
+            ),
+            const SizedBox(width: 5),
+            if (_isLoadingLocation)
+              const SizedBox(
+                height: 14,
+                width: 14,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            else
+              const Icon(
+                Icons.refresh_rounded,
+                size: 16,
+                color: Color(0xFF176B43),
+              ),
+          ],
         ),
       ),
     );
@@ -285,7 +491,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 17),
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: selected ? const Color(0xFF176B43) : Colors.white,
+                    color: selected
+                        ? const Color(0xFF176B43)
+                        : Colors.white,
                     borderRadius: BorderRadius.circular(13),
                     border: Border.all(
                       color: selected
@@ -298,8 +506,9 @@ class _HomeScreenState extends State<HomeScreen> {
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color:
-                      selected ? Colors.white : const Color(0xFF536158),
+                      color: selected
+                          ? Colors.white
+                          : const Color(0xFF536158),
                     ),
                   ),
                 ),
@@ -477,7 +686,11 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             const Row(
               children: [
-                Icon(Icons.groups_rounded, color: Color(0xFFB7F34A), size: 28),
+                Icon(
+                  Icons.groups_rounded,
+                  color: Color(0xFFB7F34A),
+                  size: 28,
+                ),
                 SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -493,7 +706,10 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       Text(
                         'Find players. Build your team.',
-                        style: TextStyle(color: Colors.white70, fontSize: 11),
+                        style: TextStyle(
+                          color: Colors.white70,
+                          fontSize: 11,
+                        ),
                       ),
                     ],
                   ),
@@ -530,7 +746,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 child: const Text(
                   'Explore Matches',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 12,
+                  ),
                 ),
               ),
             ),
@@ -614,7 +833,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 child: const Text(
                   'Explore Tournaments',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 12,
+                  ),
                 ),
               ),
             ),
@@ -636,51 +858,28 @@ class _HomeScreenState extends State<HomeScreen> {
             children: [
               _buildHeader(),
               _buildSearchBar(),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(22, 10, 20, 18),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.location_on_rounded,
-                      color: Color(0xFF176B43),
-                      size: 18,
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      'Your location',
-                      style: TextStyle(
-                        color: Colors.grey.shade600,
-                        fontSize: 12,
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-                    const Text(
-                      'Dhaka, Bangladesh',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF17251D),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              _buildLocation(),
               _buildCategories(),
               _buildSectionHeader('Featured Turfs', 'See all'),
               StreamBuilder<List<Turf>>(
                 stream: _turfsStream,
                 builder: (context, snapshot) {
-                  if (snapshot.connectionState == ConnectionState.waiting) {
+                  if (snapshot.connectionState ==
+                      ConnectionState.waiting) {
                     return const SizedBox(
                       height: 225,
-                      child: Center(child: CircularProgressIndicator()),
+                      child: Center(
+                        child: CircularProgressIndicator(),
+                      ),
                     );
                   }
 
                   if (snapshot.hasError) {
                     return Padding(
                       padding: const EdgeInsets.all(20),
-                      child: Text('Could not load turfs: ${snapshot.error}'),
+                      child: Text(
+                        'Could not load turfs: ${snapshot.error}',
+                      ),
                     );
                   }
 
