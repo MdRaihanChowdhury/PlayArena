@@ -42,10 +42,45 @@ class MatchService {
     return [];
   }
 
+  // Check whether the match date has passed.
+  // dateKey format: yyyy-MM-dd
+  bool _isMatchExpired(dynamic dateKey) {
+    if (dateKey == null) return false;
+
+    final date = DateTime.tryParse(dateKey.toString());
+    if (date == null) return false;
+
+    final matchDate = DateTime(date.year, date.month, date.day);
+    final today = DateTime.now();
+    final todayDate = DateTime(today.year, today.month, today.day);
+
+    return matchDate.isBefore(todayDate);
+  }
+
+  // Show expired status without changing the Firestore document.
+  Map<String, dynamic> _withExpiryStatus(
+      Map<String, dynamic> match,
+      ) {
+    final result = Map<String, dynamic>.from(match);
+
+    final status = result['status']?.toString();
+
+    if (_isMatchExpired(result['dateKey']) &&
+        (status == 'open' || status == 'full')) {
+      result['status'] = 'expired';
+    }
+
+    return result;
+  }
+
   Stream<Map<String, dynamic>?> watchMatch(String matchId) {
     return _matches.doc(matchId).snapshots().map((snapshot) {
       if (!snapshot.exists) return null;
-      return {...snapshot.data()!, 'id': snapshot.id};
+
+      return _withExpiryStatus({
+        ...snapshot.data()!,
+        'id': snapshot.id,
+      });
     });
   }
 
@@ -70,10 +105,11 @@ class MatchService {
       if (!match.exists) results.add(booking);
     }
 
-    results.sort((a, b) =>
-        (a['dateKey'] ?? '').toString().compareTo(
-          (b['dateKey'] ?? '').toString(),
-        ));
+    results.sort(
+          (a, b) => (a['dateKey'] ?? '')
+          .toString()
+          .compareTo((b['dateKey'] ?? '').toString()),
+    );
 
     return results;
   }
@@ -84,17 +120,22 @@ class MatchService {
         .snapshots()
         .map((snapshot) {
       final items = snapshot.docs
-          .map((doc) => <String, dynamic>{
+          .map((doc) => _withExpiryStatus({
         ...doc.data(),
         'id': doc.id,
-      })
-          .where((item) => item['status'] == 'open')
+      }))
+          .where(
+            (item) =>
+        item['status'] == 'open' ||
+            item['status'] == 'expired',
+      )
           .toList();
 
-      items.sort((a, b) =>
-          (a['dateKey'] ?? '').toString().compareTo(
-            (b['dateKey'] ?? '').toString(),
-          ));
+      items.sort(
+            (a, b) => (a['dateKey'] ?? '')
+            .toString()
+            .compareTo((b['dateKey'] ?? '').toString()),
+      );
 
       return items;
     });
@@ -108,16 +149,17 @@ class MatchService {
         .snapshots()
         .map((snapshot) {
       final items = snapshot.docs
-          .map((doc) => <String, dynamic>{
+          .map((doc) => _withExpiryStatus({
         ...doc.data(),
         'id': doc.id,
-      })
+      }))
           .toList();
 
-      items.sort((a, b) =>
-          (a['dateKey'] ?? '').toString().compareTo(
-            (b['dateKey'] ?? '').toString(),
-          ));
+      items.sort(
+            (a, b) => (a['dateKey'] ?? '')
+            .toString()
+            .compareTo((b['dateKey'] ?? '').toString()),
+      );
 
       return items;
     });
@@ -220,6 +262,9 @@ class MatchService {
       if (booking['status'] != 'confirmed') {
         throw Exception('Only confirmed bookings can create matches.');
       }
+      if (_isMatchExpired(booking['dateKey'])) {
+        throw Exception('This booking date has already passed.');
+      }
       if (codeSnapshot?.exists == true) {
         throw Exception('Room code collision. Please try again.');
       }
@@ -315,6 +360,12 @@ class MatchService {
       if (match['visibility'] != expectedVisibility) {
         throw Exception('Invalid match type.');
       }
+
+      // Block joining if the match date has passed.
+      if (_isMatchExpired(match['dateKey'])) {
+        throw Exception('This match has expired. You cannot join.');
+      }
+
       if (match['status'] != 'open') {
         throw Exception('This match is no longer available.');
       }
@@ -369,6 +420,9 @@ class MatchService {
 
       if (match['creatorId'] != uid) {
         throw Exception('Only the match creator can manage teams.');
+      }
+      if (_isMatchExpired(match['dateKey'])) {
+        throw Exception('This match has expired.');
       }
       if (!['open', 'full'].contains(match['status'])) {
         throw Exception('Teams cannot be changed after the match ends.');
@@ -431,6 +485,10 @@ class MatchService {
         throw Exception('Only the match creator can submit the result.');
       }
 
+      if (_isMatchExpired(match['dateKey'])) {
+        throw Exception('This match has expired.');
+      }
+
       if (!['open', 'full'].contains(match['status'])) {
         throw Exception('This match cannot receive a result.');
       }
@@ -469,6 +527,10 @@ class MatchService {
       if (!snapshot.exists) throw Exception('Match not found.');
 
       final match = snapshot.data()!;
+
+      if (_isMatchExpired(match['dateKey'])) {
+        throw Exception('This match has expired.');
+      }
 
       if (match['creatorId'] == uid) {
         throw Exception('The creator cannot leave. Close the match instead.');

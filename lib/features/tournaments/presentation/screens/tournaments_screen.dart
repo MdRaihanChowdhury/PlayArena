@@ -18,6 +18,7 @@ class TournamentsScreen extends StatelessWidget {
   Color _statusColor(String status) {
     if (status == 'ongoing') return Colors.green;
     if (status == 'completed') return Colors.grey;
+    if (status == 'archived') return Colors.grey;
     return const Color(0xFF176B43);
   }
 
@@ -25,9 +26,17 @@ class TournamentsScreen extends StatelessWidget {
       BuildContext context,
       Map<String, dynamic> tournament,
       ) {
-    final ids = List<String>.from(tournament['participantIds'] ?? []);
-    final maximum = (tournament['maxParticipants'] as num?)?.toInt() ?? 0;
-    final status = tournament['status']?.toString() ?? 'upcoming';
+    final ids = List<String>.from(
+      tournament['participantIds'] ?? [],
+    );
+
+    final maximum =
+        (tournament['maxParticipants'] as num?)?.toInt() ?? 0;
+
+    final status =
+        tournament['status']?.toString() ?? 'upcoming';
+
+    final isArchived = status == 'archived';
 
     return Card(
       margin: const EdgeInsets.only(bottom: 14),
@@ -36,7 +45,9 @@ class TournamentsScreen extends StatelessWidget {
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(15),
-        onTap: () => context.push('/tournaments/${tournament['id']}'),
+        onTap: () => context.push(
+          '/tournaments/${tournament['id']}',
+        ),
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -44,11 +55,15 @@ class TournamentsScreen extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  const CircleAvatar(
-                    backgroundColor: Color(0xFFE8F3EA),
+                  CircleAvatar(
+                    backgroundColor: isArchived
+                        ? Colors.grey.shade200
+                        : const Color(0xFFE8F3EA),
                     child: Icon(
                       Icons.emoji_events,
-                      color: Color(0xFF176B43),
+                      color: isArchived
+                          ? Colors.grey
+                          : const Color(0xFF176B43),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -57,7 +72,8 @@ class TournamentsScreen extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          tournament['name']?.toString() ?? 'Tournament',
+                          tournament['name']?.toString() ??
+                              'Tournament',
                           style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.bold,
@@ -79,7 +95,9 @@ class TournamentsScreen extends StatelessWidget {
                       vertical: 5,
                     ),
                     decoration: BoxDecoration(
-                      color: _statusColor(status).withValues(alpha: 0.12),
+                      color: _statusColor(status).withValues(
+                        alpha: 0.12,
+                      ),
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Text(
@@ -96,13 +114,16 @@ class TournamentsScreen extends StatelessWidget {
               const SizedBox(height: 14),
               Row(
                 children: [
-                  const Icon(Icons.person_outline, size: 17),
+                  const Icon(
+                    Icons.person_outline,
+                    size: 17,
+                  ),
                   const SizedBox(width: 6),
                   Text('${ids.length} / $maximum participants'),
                   const Spacer(),
-                  const Text(
-                    'View details',
-                    style: TextStyle(
+                  Text(
+                    isArchived ? 'View history' : 'View details',
+                    style: const TextStyle(
                       color: Color(0xFF176B43),
                       fontWeight: FontWeight.bold,
                     ),
@@ -120,7 +141,9 @@ class TournamentsScreen extends StatelessWidget {
                     : 0,
                 minHeight: 6,
                 borderRadius: BorderRadius.circular(10),
-                color: const Color(0xFF176B43),
+                color: isArchived
+                    ? Colors.grey
+                    : const Color(0xFF176B43),
                 backgroundColor: Colors.grey.shade200,
               ),
             ],
@@ -158,7 +181,9 @@ class TournamentsScreen extends StatelessWidget {
           }
 
           if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
+            return const Center(
+              child: CircularProgressIndicator(),
+            );
           }
 
           final tournaments = snapshot.data ?? [];
